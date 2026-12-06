@@ -1,0 +1,189 @@
+/*
+ * QRA web app. Builds on ../ui/base.css (tokens, buttons, inputs, cards) and
+ * ../ui/components.css (tiles, tables, charts), which are sized for a narrow panel;
+ * this file lays the same pieces out for a browser window.
+ */
+:root { font-size: 14px; }
+html, body, #root { height: auto; min-height: 100%; }
+body { background: var(--surface); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.qra-app { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* ---------------------------------------------------------------------------
+ * Header and tabs
+ * ------------------------------------------------------------------------- */
+.qra-header {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 10px max(20px, calc((100% - 1400px) / 2)); background: var(--bg);
+}
+.qra-brand { display: flex; align-items: center; gap: 10px; }
+.qra-mark {
+  width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+  font-size: 18px; font-weight: 700; color: var(--on-accent); background: var(--accent-fill);
+}
+.qra-title { display: flex; flex-direction: column; line-height: 1.2; }
+.qra-title h1 { font-size: 16px; }
+.qra-header .project-name {
+  flex: 1 1 220px; min-width: 160px; max-width: 460px; height: 34px !important;
+  font-size: 15px !important; font-weight: 600; border-color: transparent !important; background: var(--surface) !important;
+}
+.qra-header .project-name:hover { border-color: var(--border-strong) !important; }
+.qra-header .project-name:focus { border-color: var(--accent) !important; background: var(--bg) !important; }
+.qra-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+
+.qra-tabs {
+  padding: 0 max(12px, calc((100% - 1400px) / 2 - 8px)); background: var(--bg);
+  position: sticky; top: 0; z-index: 5;
+}
+.qra-tabs .tab { font-size: 14px; padding: 10px 12px 11px; display: flex; align-items: center; gap: 6px; }
+.qra-tabs .tab.active::after { left: 12px; right: 12px; }
+.tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+
+.qra-main {
+  flex: 1; width: 100%; max-width: 1440px; margin: 0 auto; padding: 18px 20px 40px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.estimate, .qra-results { display: flex; flex-direction: column; gap: 14px; }
+
+.qra-notice {
+  margin: 0; padding: 9px 12px; border-radius: var(--radius-s); background: var(--bg); border: 1px solid var(--border);
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+.notice-ok { border-color: transparent; background: var(--accent-soft); }
+.notice-error { border-color: transparent; background: var(--error-soft); color: var(--error); }
+.qra-notice .link { flex: none; }
+
+/* ---------------------------------------------------------------------------
+ * Estimate
+ * ------------------------------------------------------------------------- */
+.card { padding: 16px; }
+.card > h3 { font-size: 15px; justify-content: flex-start; }
+.card-intro { margin: -2px 0 2px; max-width: 78ch; }
+.optional { font-weight: normal; font-size: 12px; }
+
+.tile-note { font-size: 12px; color: var(--muted); }
+.summary-tiles .tile, .hero-web .tile { background: var(--bg); border: 1px solid var(--border); padding: 12px 16px 13px; gap: 2px; }
+.summary-tiles .tile-value { font-size: 24px; }
+.tile-label { font-size: 12px; }
+
+.table-wrap { overflow-x: auto; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.est-table { width: 100%; min-width: 1200px; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.est-table th {
+  text-align: left; font-size: 12px; font-weight: 600; color: var(--muted);
+  padding: 4px 8px 6px; border-bottom: 1px solid var(--border-strong); white-space: nowrap;
+}
+.est-table th.num, .est-table td.num { text-align: right; }
+.est-table th.num { width: 104px; }
+.est-table th.col-chance { width: 80px; }
+.est-table .col-id { width: 46px; padding-left: 2px; font-size: 12px; }
+.est-table .col-notes { width: 150px; }
+.est-table .col-shape { width: 96px; }
+.est-table .col-extra { width: 228px; }
+.est-table .col-result { width: 120px; padding-right: 8px; }
+/* Allocation: who carries the risk, and for a shared one the % the agency retains. */
+.alloc { display: flex; align-items: center; gap: 4px; }
+.alloc select { flex: 0 0 112px; width: 112px !important; color: var(--text) !important; }
+.alloc input:not([type="checkbox"]):not([type="radio"]) { flex: 0 0 46px; width: 46px !important; text-align: right; border-color: var(--border-strong) !important; background-color: var(--bg) !important; }
+.alloc .muted { white-space: nowrap; }
+.est-table .col-del { width: 34px; }
+.est-table td { padding: 1px 2px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+/* Cells read as a sheet: the box only shows on hover and focus. */
+.est-table tbody input:not([type="checkbox"]):not([type="radio"]), .est-table tbody select {
+  width: 100%; height: 32px; border-color: transparent; background-color: transparent; border-radius: 4px; padding: 4px 6px;
+}
+.est-table tbody select { padding-right: 22px; background-position: right 5px center; color: var(--muted); }
+.est-table tbody td.num input { text-align: right; }
+.est-table tbody tr:hover input:not(:focus), .est-table tbody tr:hover select:not(:focus) { border-color: var(--border); }
+.est-table tbody input:not([type="checkbox"]):not([type="radio"]):hover, .est-table tbody select:hover { border-color: var(--border-strong); }
+.est-table tbody input:not([type="checkbox"]):not([type="radio"]):focus, .est-table tbody select:focus { background-color: var(--bg); border-color: var(--accent); }
+.est-table tr.has-problem td:first-child { box-shadow: inset 2px 0 0 var(--error); }
+.est-table .col-result .error-text { margin: 0; white-space: normal; display: block; line-height: 1.25; }
+.est-table .col-del .icon-btn { width: 26px; height: 26px; opacity: 0; }
+.est-table tr:hover .col-del .icon-btn, .est-table .col-del .icon-btn:focus-visible { opacity: 1; }
+.est-table tfoot td { padding: 8px 8px 4px; font-weight: 600; border-bottom: none; }
+.est-table tfoot td:first-child + td { padding-left: 8px; }
+.tag { font-size: 11px; font-weight: 500; color: var(--muted); background: var(--surface); border-radius: 999px; padding: 1px 7px; margin-right: 4px; }
+.add-row { font-size: 13px; padding: 2px 8px !important; }
+
+/* Cells to type in are tinted like the yellow input cells of the Excel file; the rest is greyed. */
+:root { --fill-in: #fff5d6; --fill-in-edge: #ecd9a3; --no-entry: #eceef1; }
+:root[data-theme="dark"] { --fill-in: #3b3417; --fill-in-edge: #5c5124; --no-entry: #262626; }
+.matrix { display: flex; flex-direction: column; gap: 10px; }
+.matrix-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; color: var(--muted); }
+.matrix-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-block; width: 22px; height: 14px; border-radius: 3px; border: 1px solid var(--border-strong); }
+.key-enter { background: var(--fill-in); border-color: var(--fill-in-edge); }
+.key-mirror { background: var(--no-entry); }
+.matrix-intro { margin: 0; max-width: 86ch; }
+.matrix-wrap { overflow: auto; width: fit-content; max-width: 100%; max-height: 70vh; border: 1px solid var(--border); border-radius: 8px; }
+.matrix-table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.matrix-table th, .matrix-table td { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 0; height: 32px; }
+.matrix-table tr > :last-child { border-right: none; }
+.matrix-table tbody tr:last-child > * { border-bottom: none; }
+/* Headings stay in view while a large matrix scrolls. */
+.matrix-table thead th, .matrix-table thead td { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.matrix-table thead th { min-width: 58px; font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; }
+.matrix-table tbody th {
+  position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; font-weight: 500; font-size: 13px;
+  padding: 0 12px 0 10px; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.matrix-table thead td { left: 0; z-index: 3; }
+.matrix-table tbody th .muted { font-size: 12px; margin-right: 4px; }
+.matrix-table td { width: 58px; text-align: center; }
+.matrix-table td.enter { background: var(--fill-in); border-right-color: var(--fill-in-edge); border-bottom-color: var(--fill-in-edge); }
+.matrix-table td.diag, .matrix-table td.mirror { color: var(--faint); background: var(--no-entry); cursor: default; }
+.matrix-table td input:not([type="checkbox"]):not([type="radio"]) {
+  width: 58px; height: 32px; border: none; border-radius: 0; background: transparent; text-align: center; padding: 0 4px;
+}
+.matrix-table td input:not([type="checkbox"]):not([type="radio"]):hover { box-shadow: inset 0 0 0 1px var(--muted); }
+.matrix-table td input:not([type="checkbox"]):not([type="radio"]):focus { background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); }
+.matrix-table td input.bad:not([type="checkbox"]):not([type="radio"]) { box-shadow: inset 0 0 0 2px var(--error); background: var(--error-soft); }
+.matrix-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+
+.run-card .run-box { border-top: none; padding-top: 0; max-width: 460px; }
+.run-card .run-row > button { height: 34px; padding: 0 22px; }
+.run-card .fold { border-top: none; }
+.foot { margin: 0; }
+
+.qra-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 60px 20px; text-align: center; }
+.qra-empty p { margin: 0; }
+
+/* ---------------------------------------------------------------------------
+ * Results
+ * ------------------------------------------------------------------------- */
+.stale { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hero-web { display: flex; flex-direction: column; gap: 12px; }
+.hero-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.hero-head h2 { font-size: 22px; }
+.hero-project { margin: 0 0 2px; }
+.hero-about { margin: 2px 0 0; }
+.data-table tr.current th, .data-table tr.current td { font-weight: 600; }
+.hero-head .seg { background: var(--surface-2); }
+.hero-head .seg button { font-size: 13px; padding: 6px 12px; }
+.hero-web .tile-value { font-size: 30px; }
+.hero-web .facts { display: flex; flex-wrap: wrap; gap: 6px 32px; padding: 0 2px; }
+.hero-web .facts dt { font-size: 12px; }
+.hero-web .facts dd { font-size: 15px; }
+
+/* Cards flow down as many columns as fit; each chart stays close to the size it was drawn for. */
+.card-flow { columns: 4 330px; column-gap: 14px; }
+.card-flow > .card { break-inside: avoid; margin-bottom: 14px; }
+.card-flow .card > h3 { font-size: 14px; }
+.driver-title { margin: 4px 0 0; }
+.corr-line { margin: 0; }
+.qra-results .data-table, .qra-results .stats-table { font-size: 13px; }
+.qra-results .save-card { background: var(--bg); border-color: var(--border); }
+.qra-results .save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 720px) {
+  .tiles { grid-template-columns: 1fr; }
+  .qra-actions { margin-left: 0; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+  .qra-main { padding: 0; max-width: none; }
+  .card-flow { columns: 2; }
+}

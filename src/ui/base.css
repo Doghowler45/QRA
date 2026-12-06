@@ -1,0 +1,206 @@
+/*
+ * Design tokens and basic controls (buttons, inputs, segmented control, cards,
+ * collapsible sections). Everything else builds on this file.
+ */
+:root {
+  /* Surfaces and text */
+  --bg: #ffffff;
+  --surface: #f4f5f7;        /* wells, tracks, hover */
+  --surface-2: #e9ebee;      /* pressed, chips */
+  --raised: #ffffff;         /* the selected segment, cards on a well */
+  --border: #e3e6ea;         /* dividers, cards */
+  --border-strong: #cdd2d8;  /* control outlines */
+  --text: #1b1f24;
+  --muted: #5c6470;
+  --faint: #8a919b;
+  /* Brand: Excel green */
+  --accent: #107c41;         /* text, links, indicators */
+  --accent-hover: #0c6634;
+  --accent-fill: #107c41;    /* filled buttons (white text passes AA in both themes) */
+  --accent-fill-hover: #0c6634;
+  --accent-soft: #e5f3eb;    /* tints behind selected things */
+  --on-accent: #ffffff;
+  --error: #b42318;
+  --error-soft: #fdeceb;
+  --warn: #7a5200;
+  --warn-soft: #fff4d6;
+  /* Shape */
+  --radius: 10px;            /* cards */
+  --radius-s: 6px;           /* controls */
+  --gutter: 14px;            /* side padding of every screen */
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.1), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+}
+
+/* Dark theme: set by theme.ts (user toggle, or the system setting until they choose). */
+:root[data-theme="dark"] {
+  --bg: #1f1f1f;
+  --surface: #2a2a2a;
+  --surface-2: #343434;
+  --raised: #3d3d3d;
+  --border: #353535;
+  --border-strong: #4b4b4b;
+  --text: #ededed;
+  --muted: #a8a8a8;
+  --faint: #7c7c7c;
+  --accent: #4fc38c;
+  --accent-hover: #74d3a5;
+  --accent-fill: #107c41;
+  --accent-fill-hover: #15904c;
+  --accent-soft: #1c3527;
+  --error: #ff9388;
+  --error-soft: #3b201d;
+  --warn: #f0c051;
+  --warn-soft: #382d12;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  color-scheme: dark; /* dark scrollbars and dropdown lists */
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.005em; }
+h1 { font-size: 18px; }
+h2 { font-size: 15px; }
+h3 { font-size: 13px; }
+p { margin: 0 0 10px; line-height: 1.45; }
+code { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 11.5px; }
+.error-text { color: var(--error); margin: 6px 0; white-space: pre-wrap; }
+.ok-text { color: var(--accent); font-weight: 600; }
+/* A caution the user should read before going on. */
+.warning {
+  margin: 0; padding: 8px 10px; border-radius: var(--radius-s);
+  color: var(--warn); background: var(--warn-soft);
+}
+
+/* Thin scrollbars that stay out of the way in a narrow pane. */
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* ---------------------------------------------------------------------------
+ * Buttons
+ * ------------------------------------------------------------------------- */
+button {
+  font: inherit;
+  border-radius: var(--radius-s);
+  border: 1px solid transparent;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+button.primary { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
+button.secondary { background: var(--bg); border-color: var(--border-strong); color: var(--text); }
+button.secondary:hover:not(:disabled) { background: var(--surface); }
+button.ghost { background: none; color: var(--muted); padding: 4px 8px; }
+button.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface); }
+button.ghost.active { color: var(--text); background: var(--surface); }
+button.link { background: none; border: none; color: var(--accent); padding: 0; font-weight: 500; }
+button.link:hover:not(:disabled) { color: var(--accent-hover); text-decoration: underline; }
+button.wide { width: 100%; padding: 8px 12px; }
+/* Square icon-only button (top bar, row actions). */
+button.icon-btn {
+  width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+  background: none; color: var(--muted);
+}
+button.icon-btn:hover:not(:disabled) { background: var(--surface); color: var(--text); }
+/* Icon over a short label (chat header). */
+button.tool-button {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 4px 8px; min-width: 50px; font-size: 10.5px; line-height: 1.1;
+}
+button.tool-button svg { display: block; }
+
+/* ---------------------------------------------------------------------------
+ * Text boxes and drop-downs
+ * ------------------------------------------------------------------------- */
+input:not([type="checkbox"]):not([type="radio"]), textarea, select {
+  font: inherit;
+  color: var(--text);
+  background-color: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  padding: 5px 9px;
+  min-width: 0;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+input:not([type="checkbox"]):not([type="radio"]), select { height: 30px; }
+input::placeholder, textarea::placeholder { color: var(--faint); }
+input:not([type="checkbox"]):not([type="radio"]):hover, textarea:hover, select:hover { border-color: var(--faint); }
+input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
+}
+select {
+  appearance: none; padding-right: 26px; text-overflow: ellipsis; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%237f8791' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 8px center;
+}
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent-fill); margin: 0; }
+
+/* A labelled control. */
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > label, .settings-row > label { font-weight: 600; font-size: 12px; color: var(--text); }
+.field input:not([type="checkbox"]), .field select { width: 100%; }
+.inline-check { display: flex; gap: 7px; align-items: center; font-size: 12.5px; cursor: pointer; }
+.field .inline-check { font-weight: normal; }
+
+/* ---------------------------------------------------------------------------
+ * Segmented control: a track with the selected option raised
+ * ------------------------------------------------------------------------- */
+.seg { display: flex; gap: 2px; padding: 2px; background: var(--surface); border-radius: 8px; }
+.seg button {
+  flex: 1; min-width: 0; border: none; border-radius: 6px; background: none;
+  color: var(--muted); padding: 5px 6px; font-size: 12px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.seg button:hover:not(.seg-on):not(:disabled) { color: var(--text); }
+.seg button.seg-on { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+/* A narrow pane (Excel lets it shrink to about 300px): tighter options, so labels aren't cut off. */
+#root { container-type: inline-size; }
+@container (max-width: 335px) {
+  .seg button { font-size: 11px; padding-left: 2px; padding-right: 2px; }
+  /* Four options go two by two. */
+  .seg.fit { display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+/* ---------------------------------------------------------------------------
+ * Cards and collapsible sections
+ * ------------------------------------------------------------------------- */
+.card {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg);
+}
+.card > h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.card-note { margin: -4px 0 0; }
+
+.fold { border-top: 1px solid var(--border); }
+.fold > summary {
+  cursor: pointer; list-style: none; font-weight: 600; font-size: 13px; color: var(--text);
+  display: flex; align-items: center; gap: 8px; padding: 10px 0; border-radius: var(--radius-s);
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before {
+  content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; flex: none;
+  border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted);
+  transform: rotate(-45deg); transition: transform 0.15s;
+}
+.fold[open] > summary::before { transform: rotate(45deg); }
+.fold > summary:hover::before { border-color: var(--text); }
+.fold-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 14px; }
+
+.spinner {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
