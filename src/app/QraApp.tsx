@@ -246,8 +246,8 @@ export function QraApp() {
             <section className="card">
               <h3>1. Risk events</h3>
               <p className="muted card-intro">
-                Things that may or may not happen, such as a delay or a claim: the chance it happens, and what it costs if it does (minimum, most likely
-                and maximum; the same value in all three is a fixed impact). Allocation says who carries it: retained by the agency, transferred to the
+                Things that may or may not happen, such as a delay or a claim: the chance it happens, and what it costs if it does. The impact is
+                PERT unless you choose another distribution, with a minimum, most likely and maximum (the same value in all three is a fixed impact). Allocation says who carries it: retained by the agency, transferred to the
                 private partner, or shared, with the % the agency retains. You can paste rows copied from Excel.
               </p>
               <RiskTable rows={project.risks} onChange={(risks) => setProject({ ...project, risks })} />

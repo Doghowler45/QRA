@@ -11,10 +11,10 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { run, iterationsCsv } from "../src/app/core";
-import { readWorkbook, writeWorkbook } from "../src/app/excelFile";
+import { EXCEL_MEAN, readWorkbook, writeWorkbook } from "../src/app/excelFile";
 import { percentile, resultsRows } from "../src/app/files";
 import { addCharts, buildResultsWorkbook } from "../src/app/resultsWorkbook";
-import { buildModel, emptyProject, exampleProject, expectedByOutput, pairKey, parseAmount, reviveProject, riskState, summarise, blankRisk, OUTPUT_RETAINED, OUTPUT_TOTAL, OUTPUT_TRANSFERRED, type Project } from "../src/app/model";
+import { buildModel, emptyProject, exampleProject, expectedByOutput, pairKey, parseAmount, reviveProject, riskState, summarise, blankRisk, padValues, IMPACT_DISTS, OUTPUT_RETAINED, OUTPUT_TOTAL, OUTPUT_TRANSFERRED, type Project } from "../src/app/model";
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -65,7 +65,7 @@ check('"$ 1 200" reads as 1200', parseAmount("$ 1 200") === 1200);
 check('"(500)" reads as -500', parseAmount("(500)") === -500);
 check("blank reads as nothing", parseAmount("  ") === null);
 check('"abc" is not a number', Number.isNaN(parseAmount("abc")));
-const row = (chance: string, min: string, likely: string, max: string, name = "") => ({ ...blankRisk(), name, chance, min, likely, max });
+const row = (chance: string, min: string, likely: string, max: string, name = "") => ({ ...blankRisk(), name, chance, values: padValues([min, likely, max]) });
 check("blank row is left out", riskState(blankRisk()).kind === "blank");
 check("named row without numbers is a problem", riskState(row("", "", "", "", "X")).kind === "problem");
 check("missing chance is a problem", riskState(row("", "1", "2", "3")).kind === "problem");
@@ -90,6 +90,31 @@ const quarter = outputsOf([alloc("shared", "25")]);
 check("one risk shared 25%: retained is a quarter of the total at every level", quarter.length === 3 && near(quarter[1].stats.percentiles.p90, 0.25 * quarter[0].stats.percentiles.p90, 1e-9) && near(quarter[2].stats.max, 0.75 * quarter[0].stats.max, 1e-9));
 check("shared 0% and 100% count as transferred and retained", outputsOf([alloc("shared", "0"), { ...alloc("shared", "100"), name: "B" }]).length === 3 && outputsOf([alloc("shared", "100")]).length === 1);
 
+// Every distribution an impact can follow, with values that suit it.
+const SAMPLE: Record<string, number[]> = {
+  PERT: [50, 90, 180], TRIANGULAR: [20, 45, 100], NORMAL: [100, 15], LOGNORMAL: [100, 30], UNIFORM: [10, 50], LOGNORMAL2: [4, 0.5], BETA: [2, 5],
+  BETAGENERAL: [2, 5, 10, 60], GAMMA: [4, 25], ERLANG: [3, 30], EXPONENTIAL: [80], WEIBULL: [2, 100], STUDENT: [5], CHISQ: [4], LOGISTIC: [100, 10],
+  LOGLOGISTIC: [100, 4], PARETO: [3, 50], GUMBEL: [100, 20], LAPLACE: [100, 10], RAYLEIGH: [50], BERNOULLI: [0.3], BINOMIAL: [10, 0.3], POISSON: [3],
+  GEOMETRIC: [0.3], NEGBINOMIAL: [3, 0.5], HYPERGEOMETRIC: [50, 10, 5], DUNIFORM: [1, 6],
+};
+check("27 distributions, each with sample values and an Excel formula for its average", IMPACT_DISTS.length === 27 && IMPACT_DISTS.every((d) => SAMPLE[d] && EXCEL_MEAN[d]), IMPACT_DISTS.filter((d) => !SAMPLE[d] || !EXCEL_MEAN[d]).join(", "));
+const everyDist: Project = { ...emptyProject(), name: "Every distribution", risks: IMPACT_DISTS.map((d, i) => ({ ...blankRisk(), name: `Risk on ${d}`, chance: String(20 + i), dist: d, values: padValues(SAMPLE[d].map(String)), allocation: i % 3 === 0 ? ("transferred" as const) : ("retained" as const) })) };
+const everyStates = everyDist.risks.map(riskState);
+check("each one is accepted", everyStates.every((s) => s.kind === "ok"), everyDist.risks.map((x, i) => (everyStates[i].kind === "ok" ? "" : `${x.dist}: ${JSON.stringify(everyStates[i])}`)).filter(Boolean).join("; "));
+const everyRun = run(buildModel(everyDist).snapshot, { ...settings, iterations: 50000 });
+check("a register using every distribution runs", everyRun.ok && everyRun.inputs.length === 27, everyRun.ok ? "" : `${everyRun.error} ${everyRun.details?.join("; ") ?? ""}`);
+if (everyRun.ok) {
+  // Each risk's simulated mean against chance x the distribution's average, allowing for sampling noise where the spread is wide.
+  const off = everyRun.inputs.map((inp, i) => { const s = everyStates[i]; const want = s.kind === "ok" ? s.mean : NaN; const scale = Math.max(Math.abs(want), 0.05 * (inp.sampled?.sd ?? 1), 1e-9); return { dist: inp.dist, gap: Math.abs((inp.sampled?.mean ?? NaN) - want) / scale }; });
+  const worst = off.reduce((a, b) => (b.gap > a.gap ? b : a));
+  check("every risk's simulated mean matches chance x the distribution's average", off.every((o) => o.gap < 0.05), `worst: ${worst.dist} ${(worst.gap * 100).toFixed(1)}%`);
+  check("the engine samples the distribution chosen", everyRun.inputs.map((x) => x.dist).join("|") === IMPACT_DISTS.map((d) => (d === "PERT" ? "EVENT" : d)).join("|"));
+}
+check("a distribution's own rules are applied (standard deviation above 0)", (() => { const s = riskState({ ...blankRisk(), chance: "10", dist: "NORMAL", values: padValues(["100", "0"]) }); return s.kind === "problem" && s.message === "Std dev must be greater than 0."; })());
+check("missing values are named", (() => { const s = riskState({ ...blankRisk(), chance: "10", dist: "NORMAL", values: padValues(["100"]) }); return s.kind === "problem" && s.message === "Enter mean and std dev."; })());
+check("only PERT and Triangular can be a fixed impact", riskState({ ...blankRisk(), chance: "10", dist: "UNIFORM", values: padValues(["5", "5"]) }).kind === "problem" && riskState({ ...blankRisk(), chance: "10", dist: "TRIANGULAR", values: padValues(["5", "5", "5"]) }).kind === "ok");
+check("values a distribution doesn't use are ignored", riskState({ ...blankRisk(), chance: "10", dist: "EXPONENTIAL", values: ["80", "junk", "", ""] }).kind === "ok");
+
 const empty = buildModel(emptyProject());
 check("empty register can't run, with a reason", empty.problems.length === 1, empty.problems.join("; "));
 check("only 0% risks can't run, with a reason", buildModel({ ...emptyProject(), risks: [row("0", "1", "2", "3", "Never")] }).problems.length === 1);
@@ -98,7 +123,7 @@ check("only 0% risks can't run, with a reason", buildModel({ ...emptyProject(), 
 const mixed = {
   ...emptyProject(),
   risks: [
-    { ...row("33.3", "100", "200", "900", 'Claim "A"'), shape: "TRIANGULAR" as const },
+    { ...row("33.3", "100", "200", "900", 'Claim "A"'), dist: "TRIANGULAR" as const },
     row("10", "5000", "5000", "5000", "Fine"),
     row("100", "1,000", "2,000", "4,000", "Certain"),
     row("50", "10", "20", "40"),
@@ -144,7 +169,7 @@ check("a duplicate name among correlated risks is a problem", dup.problems.some(
 
 // Browser storage.
 const revived = reviveProject(JSON.parse(JSON.stringify(linked)));
-check("a register stored before allocation is all retained", reviveProject({ risks: [{ id: "x", name: "Old", chance: "10", min: "1", likely: "2", max: "3" }] })!.risks[0].allocation === "retained");
+check("a register stored before allocation is all retained", (() => { const old = reviveProject({ risks: [{ id: "x", name: "Old", chance: "10", min: "1", likely: "2", max: "3", shape: "TRIANGULAR" }] })!.risks[0]; return old.allocation === "retained" && old.dist === "TRIANGULAR" && old.values.join("|") === "1|2|3|"; })());
 check("a stored register comes back unchanged", JSON.stringify(revived) === JSON.stringify(linked));
 check("something that isn't a register is refused", reviveProject({ hello: 1 }) === null && reviveProject("x") === null);
 check("correlations with missing risks are dropped", Object.keys(reviveProject({ ...linked, correlations: { [pairKey("nope", r1)]: "0.5", [pairKey(r0, r1)]: "0.2" } })!.correlations).length === 1);
@@ -171,12 +196,12 @@ const full: Project = {
   ...example,
   name: "Road upgrade, stage 2",
   budget: "250,000",
-  risks: example.risks.map((x, i) => (i === 1 ? { ...x, shape: "TRIANGULAR" as const, chance: "12.5", likely: "45,000.5" } : i === 4 ? { ...x, name: 'Late change "B"', notes: "", allocation: "shared" as const, retained: "12.5" } : x)),
+  risks: example.risks.map((x, i) => (i === 1 ? { ...x, dist: "TRIANGULAR" as const, chance: "12.5", values: padValues(["20,000", "45,000.5", "100,000"]) } : i === 4 ? { ...x, name: 'Late change "B"', notes: "", allocation: "shared" as const, retained: "12.5" } : x)),
   correlations: { [pairKey(r0, r3)]: "0.9", [pairKey(r1, r2)]: "-0.25", [pairKey(r2, example.risks[5].id)]: "0.5" },
 };
 const fullRun = run(buildModel(full).snapshot, settings);
 const saved = await roundTrip(full, fullRun.ok ? resultsRows(full, fullRun, expectedByOutput(summarise(full))) : undefined);
-check("saved file: sheets", saved.wb.worksheets.map((w) => w.name).join("|") === "Instructions|Risk Register|Correlations|Results");
+check("saved file: sheets", saved.wb.worksheets.map((w) => w.name).join("|") === "Instructions|Risk Register|Correlations|Distributions|Results");
 check("saved file opens with the same risks and correlations", visible(saved.opened) === visible(full), saved.opened.summary);
 check("saved file keeps the project name and allowance", saved.opened.name === "Road upgrade, stage 2" && saved.opened.budget === "250,000", `${saved.opened.name} / ${saved.opened.budget}`);
 check("saved file: what was read is reported", saved.opened.summary === "6 risk events from Risk Register, 3 correlations", saved.opened.summary);
@@ -184,9 +209,9 @@ const reopened = run(buildModel({ ...full, risks: saved.opened.risks, correlatio
 check("a reopened file gives the same P80", fullRun.ok && reopened.ok && reopened.outputs[0].stats.percentiles.p80 === fullRun.outputs[0].stats.percentiles.p80);
 const reg = saved.wb.getWorksheet("Risk Register")!, cor = saved.wb.getWorksheet("Correlations")!;
 check("saved file: probability is a percentage cell", reg.getCell("D7").value === 0.3 && reg.getCell("D7").numFmt === "0%" && reg.getCell("D8").value === 0.125 && reg.getCell("D8").numFmt === "0.0#%");
-check("saved file: expected value is a formula with its value", near((reg.getCell("K7").value as { formula?: string; result?: number }).result ?? 0, 29500, 1e-9) && /^IF\(COUNT/.test((reg.getCell("K7").value as { formula: string }).formula));
-check("saved file: allocation and % retained", reg.getCell("I7").value === "Retained" && reg.getCell("J7").value === null && reg.getCell("I8").value === "Transferred" && reg.getCell("I9").value === "Shared" && reg.getCell("J9").value === 0.5 && reg.getCell("J11").value === 0.125 && reg.getCell("J11").numFmt === "0.0#%");
-check("saved file: retained expected value", near((reg.getCell("L9").value as { result?: number }).result ?? 0, 6500, 1e-9) && ((reg.getCell("L8").value as { result?: number }).result ?? 0) === 0 && reg.getCell("B33").value === "Transferred expected value");
+check("saved file: expected value is a formula with its value", near((reg.getCell("M7").value as { formula?: string; result?: number }).result ?? 0, 29500, 1e-9) && (reg.getCell("M7").value as { formula: string }).formula.startsWith("IF(OR(COUNT(D7)=0"));
+check("saved file: distribution, values, allocation and % retained", reg.getCell("E7").value === "PERT" && reg.getCell("E8").value === "Triangular" && reg.getCell("G7").value === 50000 && reg.getCell("H8").value === 45000.5 && reg.getCell("J7").value === null && reg.getCell("K7").value === "Retained" && reg.getCell("L7").value === null && reg.getCell("K8").value === "Transferred" && reg.getCell("K9").value === "Shared" && reg.getCell("L9").value === 0.5 && reg.getCell("L11").value === 0.125 && reg.getCell("L11").numFmt === "0.0#%");
+check("saved file: retained expected value", near((reg.getCell("N9").value as { result?: number }).result ?? 0, 6500, 1e-9) && ((reg.getCell("N8").value as { result?: number }).result ?? 0) === 0 && reg.getCell("B33").value === "Transferred expected value");
 check("saved file: results list all three outputs", saved.wb.getWorksheet("Results")!.getSheetValues().some((row) => Array.isArray(row) && row[1] === "Statistic" && row[2] === OUTPUT_TOTAL && row[3] === OUTPUT_RETAINED && row[4] === OUTPUT_TRANSFERRED));
 check("saved file: 25 rows, with spare ones", reg.getCell("A31").value === "R25" && reg.getCell("B32").value === "Total" && reg.getCell("B13").value === null);
 check("saved file: matrix above the diagonal, mirrored below", cor.getCell("F5").value === 0.9 && (cor.getCell("C8").value as { formula?: string; result?: number }).result === 0.9 && cor.getCell("C5").value === 1);
@@ -199,38 +224,52 @@ if (fullRun.ok) {
 check("saved file: the mirrored half of the matrix is greyed, the half to fill in is yellow", (cor.getCell("C8").fill as { fgColor?: { argb?: string } }).fgColor?.argb === "FFEDEDED" && (cor.getCell("F5").fill as { fgColor?: { argb?: string } }).fgColor?.argb === "FFFFF2CC");
 check("saved file: results sheet has the P80", fullRun.ok && saved.wb.getWorksheet("Results")!.getSheetValues().some((row) => Array.isArray(row) && row[1] === "P80" && row[2] === fullRun.outputs[0].stats.percentiles.p80));
 
-const many: Project = { ...emptyProject(), risks: Array.from({ length: 40 }, (_, i) => ({ ...blankRisk(), name: `Risk number ${i + 1}`, chance: "10", min: "1,000", likely: "2,000", max: "5,000" })) };
+const many: Project = { ...emptyProject(), risks: Array.from({ length: 40 }, (_, i) => ({ ...blankRisk(), name: `Risk number ${i + 1}`, chance: "10", values: padValues(["1,000", "2,000", "5,000"]) })) };
 many.correlations = { [pairKey(many.risks[0].id, many.risks[39].id)]: "0.7" };
 const manyBack = await roundTrip(many);
 check("40 risks: the file grows and opens unchanged", visible(manyBack.opened) === visible(many) && manyBack.wb.getWorksheet("Risk Register")!.getCell("A51").value === "R45");
 
 const blank = await roundTrip(emptyProject());
-check("blank template: no risks, no results sheet", blank.opened.risks.length === 0 && !blank.wb.getWorksheet("Results") && blank.wb.worksheets.length === 3);
+check("blank template: no risks, no results sheet", blank.opened.risks.length === 0 && !blank.wb.getWorksheet("Results") && blank.wb.worksheets.length === 4);
 
 // A template filled in "by hand": only plain values typed into the yellow cells, with a gap, as Excel would save them.
 const hand = writeWorkbook(ExcelJS, emptyProject());
 const hreg = hand.getWorksheet("Risk Register")!, hcor = hand.getWorksheet("Correlations")!;
 hreg.getCell("C3").value = "Typed in Excel";
-[[7, "Flood", 0.1, 60000, 120000, 300000, null], [8, "Protest", 0.05, 10000, 20000, 50000, "Triangular"], [10, "Strike", 0.2, 5000, 5000, 5000, "PERT"]].forEach(([row, name, p, lo, ml, hi, shape]) => {
+[[7, "Flood", 0.1, 60000, 120000, 300000, null], [8, "Protest", 0.05, 10000, 20000, 50000, "Triangular"], [10, "Strike", 0.2, 5000, 5000, 5000, "PERT"]].forEach(([row, name, p, lo, ml, hi, dist]) => {
   hreg.getCell(`B${row}`).value = name;
   hreg.getCell(`D${row}`).value = p;
-  hreg.getCell(`E${row}`).value = lo;
-  hreg.getCell(`F${row}`).value = ml;
-  hreg.getCell(`G${row}`).value = hi;
-  hreg.getCell(`H${row}`).value = shape;
+  hreg.getCell(`E${row}`).value = dist;
+  hreg.getCell(`G${row}`).value = lo;
+  hreg.getCell(`H${row}`).value = ml;
+  hreg.getCell(`I${row}`).value = hi;
 });
-hreg.getCell("I8").value = "Transferred";
-hreg.getCell("J8").value = 0.9; // ignored: the label says transferred
-hreg.getCell("J10").value = 0.4; // no label, a percentage: shared
+hreg.getCell("K8").value = "Transferred";
+hreg.getCell("L8").value = 0.9; // ignored: the label says transferred
+hreg.getCell("L10").value = 0.4; // no label, a percentage: shared
+// A distribution other than PERT, typed in Excel: a normal impact (mean, standard deviation), and one misspelt.
+hreg.getCell("B14").value = "Price rise";
+hreg.getCell("D14").value = 0.5;
+hreg.getCell("E14").value = "normal";
+hreg.getCell("G14").value = 40000;
+hreg.getCell("H14").value = 8000;
+hreg.getCell("B15").value = "Misspelt";
+hreg.getCell("D15").value = 0.1;
+hreg.getCell("E15").value = "Trianguler";
+hreg.getCell("G15").value = 1;
+hreg.getCell("H15").value = 2;
+hreg.getCell("I15").value = 3;
 hreg.getCell("B12").value = "Named but not filled in"; // no numbers: ignored
 hcor.getCell("F5").value = 0.6; // R01 x R04 (the row-10 risk), above the diagonal
 const hbytes = await hand.xlsx.writeBuffer();
 const hwb = new ExcelJS.Workbook();
 await hwb.xlsx.load(hbytes);
 const typedIn = readWorkbook(hwb);
-check("hand-filled template: three risks, the gap and the unfilled row skipped", typedIn.risks.map((x) => x.name).join("|") === "Flood|Protest|Strike", typedIn.risks.map((x) => x.name).join("|"));
-check("hand-filled template: allocation", typedIn.risks.map((x) => `${x.allocation}:${x.retained}`).join("|") === "retained:|transferred:|shared:40", typedIn.risks.map((x) => `${x.allocation}:${x.retained}`).join("|"));
-check("hand-filled template: values", typedIn.risks[0].chance === "10" && typedIn.risks[0].max === "300,000" && typedIn.risks[1].shape === "TRIANGULAR" && typedIn.risks[2].shape === "PERT" && typedIn.name === "Typed in Excel");
+check("hand-filled template: the risks typed in, the gap and the unfilled row skipped", typedIn.risks.map((x) => x.name).join("|") === "Flood|Protest|Strike|Price rise|Misspelt", typedIn.risks.map((x) => x.name).join("|"));
+check("hand-filled template: allocation", typedIn.risks.slice(0, 3).map((x) => `${x.allocation}:${x.retained}`).join("|") === "retained:|transferred:|shared:40", typedIn.risks.map((x) => `${x.allocation}:${x.retained}`).join("|"));
+check("hand-filled template: values", typedIn.risks[0].chance === "10" && typedIn.risks[0].values[2] === "300,000" && typedIn.risks[1].dist === "TRIANGULAR" && typedIn.risks[2].dist === "PERT" && typedIn.name === "Typed in Excel");
+check("hand-filled template: another distribution by name", typedIn.risks[3].dist === "NORMAL" && typedIn.risks[3].values.join("|") === "40,000|8,000||" && riskState(typedIn.risks[3]).kind === "ok");
+check("hand-filled template: a name that is not in the list is read as PERT and reported", typedIn.risks[4].dist === "PERT" && typedIn.summary.includes("1 row with a distribution name that isn" + String.fromCharCode(39) + "t in the list, read as PERT"), typedIn.summary);
 check("hand-filled template: the correlation follows the IDs, not the position", typedIn.correlations[pairKey(typedIn.risks[0].id, typedIn.risks[2].id)] === "0.6" && Object.keys(typedIn.correlations).length === 1, JSON.stringify(typedIn.correlations));
 check("hand-filled template runs", run(buildModel({ ...emptyProject(), risks: typedIn.risks, correlations: typedIn.correlations }).snapshot, settings).ok);
 
@@ -262,12 +301,16 @@ let shares = 0;
 for (let r = 5; r < 35; r++) shares += dataSheet.getCell(r, 8).value as number;
 check("report: histogram shares add up to 100%", near(shares, 1, 1e-9), String(shares));
 const risksSheet = rep3.back.getWorksheet("Risks")!;
-check("report: risks with their allocation and what they took", risksSheet.getCell("A5").value === "Contaminated material found" && risksSheet.getCell("B5").value === "Retained" && risksSheet.getCell("B7").value === "Shared" && risksSheet.getCell("C7").value === 0.5 && near(risksSheet.getCell("L5").value as number, 0.3, 0.02) && typeof risksSheet.getCell("M5").value === "number");
+check("report: risks with their allocation and what they took", risksSheet.getCell("A5").value === "Contaminated material found" && risksSheet.getCell("B5").value === "Retained" && risksSheet.getCell("B7").value === "Shared" && risksSheet.getCell("C7").value === 0.5 && near(risksSheet.getCell("K5").value as number, 0.3, 0.02) && typeof risksSheet.getCell("L5").value === "number");
 const statSheet = rep3.back.getWorksheet("Statistics")!;
 check("report: statistics include P70 and P85 for each output", statSheet.getSheetValues().some((row) => Array.isArray(row) && row[1] === "P85" && row[2] === percentile(rep3.ran.outputs[0], 85) && row[4] === percentile(rep3.ran.outputs[2], 85)));
 const rep1 = await report({ ...example, risks: example.risks.map((x) => ({ ...x, allocation: "retained" as const, retained: "" })), budget: "", name: 'Tricky <name> & "quotes"' });
 check("report: three charts and no allowance column when nothing is transferred", rep1.charts.length === 3 && rep1.back.getWorksheet("Summary")!.getCell("G4").value === null && rep1.back.getWorksheet("Summary")!.getCell("A6").value !== OUTPUT_RETAINED);
 check("report: awkward characters in a name don't break the file", String(rep1.back.getWorksheet("Summary")!.getCell("A1").value).includes('<name> & "quotes"'));
+
+const everyBack = await roundTrip(everyDist);
+check("every distribution survives save and open", visible(everyBack.opened) === visible(everyDist), everyBack.opened.summary);
+check("the file lists the distributions for the drop-down in Excel", everyBack.wb.getWorksheet("Distributions")!.getCell("A5").value === "PERT" && everyBack.wb.getWorksheet("Distributions")!.getCell("A31").value === "Discrete uniform" && everyBack.wb.getWorksheet("Distributions")!.getCell("B7").value === "Mean, Std dev" && everyBack.wb.getWorksheet("Distributions")!.getCell("C12").value === 4);
 
 const outDir = process.argv[3];
 if (outDir) {
@@ -275,6 +318,8 @@ if (outDir) {
   await writeWorkbook(ExcelJS, full, fullRun.ok ? resultsRows(full, fullRun, expectedByOutput(summarise(full))) : undefined).xlsx.writeFile(`${outDir}/saved.xlsx`);
   const { writeFileSync } = await import("node:fs");
   writeFileSync(`${outDir}/results.xlsx`, new Uint8Array(rep3.bytes));
+  await writeWorkbook(ExcelJS, everyDist).xlsx.writeFile(`${outDir}/every-distribution.xlsx`);
+  writeFileSync(`${outDir}/every-distribution-expected.csv`, everyStates.map((st, i) => [7 + i, everyDist.risks[i].dist, st.kind === "ok" ? st.mean : "", st.kind === "ok" ? st.mean * st.share : ""].join(",")).join(String.fromCharCode(10)));
   writeFileSync(`${outDir}/results-retained-only.xlsx`, new Uint8Array(rep1.bytes));
   console.log(`     wrote template.xlsx, saved.xlsx, results.xlsx and results-retained-only.xlsx to ${outDir}`);
 }
@@ -286,7 +331,7 @@ if (xlsx && xlsx !== "-") {
   const found = readWorkbook(wb);
   console.log(`     ${found.summary}`);
   check("QRA template: only the Risk Register is read", found.summary === "3 risk events from Risk Register", found.summary);
-  check("QRA template: probability 0.3 becomes 30%", found.risks[0]?.name === "Contaminated material found" && found.risks[0]?.chance === "30" && found.risks[0]?.likely === "90,000", JSON.stringify(found.risks[0]));
+  check("QRA template: probability 0.3 becomes 30%", found.risks[0]?.name === "Contaminated material found" && found.risks[0]?.chance === "30" && found.risks[0]?.values[1] === "90,000", JSON.stringify(found.risks[0]));
   const imported = run(buildModel({ ...emptyProject(), risks: found.risks }).snapshot, settings);
   const same = run(buildModel({ ...emptyProject(), risks: example.risks.slice(0, 3) }).snapshot, settings);
   check("QRA template gives the same P80 as the same three risks typed in", imported.ok && same.ok && imported.outputs[0].stats.percentiles.p80 === same.outputs[0].stats.percentiles.p80);

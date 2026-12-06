@@ -9,10 +9,14 @@ enter leaves your computer.
 
 ## What it does
 
-- **Risk register.** Each risk event has a chance (%) and a minimum, most likely
-  and maximum impact. Type them into the table or paste rows from Excel. The
-  impact is drawn from a PERT or Triangular distribution; the same value in all
-  three boxes is a fixed impact.
+- **Risk register.** Each risk event has a chance (%) and an impact if it
+  happens. By default the impact is PERT, with a minimum, most likely and
+  maximum; the same value in all three boxes is a fixed impact. Type the rows
+  into the table or paste them from Excel.
+- **27 distributions.** The impact can follow any of them instead: Triangular,
+  Normal, Lognormal, Uniform, Beta, Gamma, Weibull, Pareto, Poisson, Binomial and
+  the rest (the full list is below). The table names the values each one needs
+  and applies its rules, such as a standard deviation above 0.
 - **Allocation.** For a public-private partnership, each risk is marked Retained
   (kept by the agency), Transferred (passed to the private partner) or Shared,
   with the % retained. When the register has both, a run gives three results:
@@ -58,12 +62,32 @@ The template and a saved register share one layout:
 | Sheet | What it holds |
 |---|---|
 | Instructions | How to fill the workbook in |
-| Risk Register | Project name, contingency allowance, and one row per risk: probability, impact range, shape, allocation and % retained. Formula columns show each risk's expected value, the retained part of it, and a check of the row |
+| Risk Register | Project name, contingency allowance, and one row per risk: probability, distribution, its values, allocation and % retained. Formula columns say which values the chosen distribution needs, and show each risk's expected value, the retained part of it, and a check of the row |
 | Correlations | A matrix of the same risks. Fill in the yellow cells above the diagonal; the grey half copies them |
+| Distributions | The names the Distribution column takes, the values each needs, and what each is for. The register's formulas read it |
 | Results | Only in a file saved after a run: the figures from that run |
 
 The matrix is matched to the register by the IDs (R01, R02, ...), so don't
 insert rows in Excel. Saving from the app always leaves spare rows.
+
+## Distributions
+
+Leave the distribution as PERT, or choose another for any risk. Each takes the
+values shown, in order:
+
+| Group | Distributions |
+|---|---|
+| Common | PERT (min, most likely, max), Triangular (min, most likely, max), Normal (mean, std dev), Lognormal (mean, std dev), Uniform (min, max) |
+| Continuous | Lognormal with log parameters, Beta, Beta (general), Gamma, Erlang, Exponential, Weibull, Student t, Chi-squared, Logistic, Log-logistic, Pareto, Extreme value (Gumbel), Laplace, Rayleigh |
+| Discrete | Bernoulli, Binomial, Poisson, Geometric, Negative binomial, Hypergeometric, Discrete uniform |
+
+The chance still decides whether the risk happens at all; the distribution is
+what it costs when it does. In the Excel file the expected value of every
+distribution is a live formula, checked against the app's own figure in the tests.
+
+The engine also has three distributions that take lists of values (discrete
+values with weights, a custom cumulative curve, a histogram). They need a range
+of cells, so the register doesn't offer them.
 
 ## How it works
 
@@ -97,6 +121,6 @@ npm test
 npm run typecheck
 ```
 
-`npm test` checks the register's rules, allocation, the correlation matrix, the
+`npm test` checks the register's rules, every distribution, allocation, the correlation matrix, the
 engine's results, the Excel file (save, open, the blank template, a template
 filled in by hand) and the results report.

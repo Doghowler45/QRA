@@ -4,16 +4,21 @@
  *
  *   Instructions     how to fill the workbook in
  *   Risk Register    project name, contingency allowance, and one row per risk event
- *                    (probability, impact range, shape, and who carries it)
+ *                    (probability, the impact's distribution and values, and who carries it)
  *   Correlations     a matrix of the same risks (fill in above the diagonal)
+ *   Distributions    the distributions an impact can follow and the values each needs
  *   Results          only in a saved file, when there are up-to-date results
  *
  * writeWorkbook and readWorkbook take exceljs as an argument so they run the same
  * in the browser (its ready-made browser build, loaded on first use) and in tests.
  */
 import type { Cell, Workbook, Worksheet } from "exceljs";
+import { DISTRIBUTIONS, type DistId } from "../shared/distributions";
 import type { ResultRow } from "./files";
-import { ALLOCATIONS, blankRisk, pairKey, parseAmount, riskState, tidyAmount, type Allocation, type Correlations, type Project, type RiskEvent, type Shape } from "./model";
+import {
+  ALLOCATIONS, IMPACT_DISTS, MAX_VALUES, blankRisk, padValues, pairKey, parseAmount, riskState, tidyAmount, valueLabels,
+  type Allocation, type Correlations, type Project, type RiskEvent,
+} from "./model";
 
 export type ExcelModule = { Workbook: new () => Workbook };
 
@@ -40,8 +45,49 @@ const colName = (n: number) => {
   return s;
 };
 const amountFormat = (x: unknown) => (typeof x === "number" && !Number.isInteger(x) ? "#,##0.00" : "#,##0");
-const shapeLabel = (s: Shape) => (s === "TRIANGULAR" ? "Triangular" : "PERT");
 const allocationLabel = (a: Allocation) => ALLOCATIONS.find(([id]) => id === a)![1];
+
+/** The lookup sheet of distributions, and its first row of data. */
+const DISTS = "Distributions";
+const D_FIRST = 5;
+/** The register's value columns (G onwards) and their headings: the first three double as min, most likely, max. */
+const VALUE_COLS = Array.from({ length: MAX_VALUES }, (_, k) => 7 + k);
+const VALUE_HEADINGS = ["Value 1 / Min", "Value 2 / Most likely", "Value 3 / Max", ...Array.from({ length: MAX_VALUES - 3 }, (_, k) => `Value ${k + 4}`)];
+
+/**
+ * Each distribution's average as an Excel formula over the cells holding its values, so the
+ * register's expected values stay live in Excel. They mirror DISTRIBUTIONS[...].mean; the tests
+ * compare the two. For PERT and Triangular, min = max is a fixed impact.
+ */
+export const EXCEL_MEAN: Record<string, (v: string[]) => string> = {
+  PERT: ([a, m, b]) => `IF(${a}=${b},${m},(${a}+4*${m}+${b})/6)`,
+  TRIANGULAR: ([a, m, b]) => `IF(${a}=${b},${m},(${a}+${m}+${b})/3)`,
+  NORMAL: ([mean]) => mean,
+  LOGNORMAL: ([mean]) => mean,
+  UNIFORM: ([a, b]) => `(${a}+${b})/2`,
+  LOGNORMAL2: ([mu, sigma]) => `EXP(${mu}+${sigma}^2/2)`,
+  BETA: ([a, b]) => `${a}/(${a}+${b})`,
+  BETAGENERAL: ([a, b, lo, hi]) => `${lo}+(${hi}-${lo})*${a}/(${a}+${b})`,
+  GAMMA: ([shape, scale]) => `${shape}*${scale}`,
+  ERLANG: ([k, scale]) => `${k}*${scale}`,
+  EXPONENTIAL: ([mean]) => mean,
+  WEIBULL: ([shape, scale]) => `${scale}*EXP(GAMMALN(1+1/${shape}))`,
+  STUDENT: () => "0",
+  CHISQ: ([df]) => df,
+  LOGISTIC: ([mean]) => mean,
+  LOGLOGISTIC: ([scale, shape]) => `(${scale}*PI()/${shape})/SIN(PI()/${shape})`,
+  PARETO: ([shape, min]) => `${shape}*${min}/(${shape}-1)`,
+  GUMBEL: ([mode, scale]) => `${mode}+${scale}*0.5772156649015329`,
+  LAPLACE: ([mean]) => mean,
+  RAYLEIGH: ([sigma]) => `${sigma}*SQRT(PI()/2)`,
+  BERNOULLI: ([p]) => p,
+  BINOMIAL: ([trials, p]) => `${trials}*${p}`,
+  POISSON: ([mean]) => mean,
+  GEOMETRIC: ([p]) => `(1-${p})/${p}`,
+  NEGBINOMIAL: ([r, p]) => `${r}*(1-${p})/${p}`,
+  HYPERGEOMETRIC: ([population, successes, sample]) => `${sample}*${successes}/${population}`,
+  DUNIFORM: ([a, b]) => `(${a}+${b})/2`,
+};
 /** A fraction shown as a percentage: 30% is stored as 0.3, and a value like 12.5% needs its decimals shown. */
 const percentFormat = (x: unknown) => (typeof x === "number" && !Number.isInteger(Number((x * 100).toPrecision(12))) ? "0.0#%" : "0%");
 
@@ -94,10 +140,27 @@ export function writeWorkbook(ExcelJS: ExcelModule, project: Project, results?: 
   const info = wb.addWorksheet("Instructions", { views: [{ showGridLines: false }] }); // first tab; filled in at the end
   const reg = wb.addWorksheet(REGISTER, { views: [{ state: "frozen", ySplit: HEAD_ROW, xSplit: 2 }] });
   const cor = wb.addWorksheet(CORRELATIONS, { views: [{ state: "frozen", ySplit: M_HEAD, xSplit: 2 }] });
+  const dis = wb.addWorksheet(DISTS, { views: [{ state: "frozen", ySplit: D_FIRST - 1 }] });
+
+  // --- Distributions (a lookup table the register's formulas read) -----------------
+  const dLast = D_FIRST + IMPACT_DISTS.length - 1;
+  title(dis, "Distributions", "The names the Distribution column on the Risk Register sheet takes, and the values each needs. The register's formulas read this sheet: don't change it.");
+  dis.columns = [28, 44, 11, 90].map((width) => ({ width }));
+  heading(dis, D_FIRST - 1, ["Distribution", "Values to enter", "How many", "What it is"]);
+  IMPACT_DISTS.forEach((d, i) => {
+    const r = D_FIRST + i;
+    dis.getCell(r, 1).value = DISTRIBUTIONS[d].label;
+    dis.getCell(r, 2).value = valueLabels(d).join(", ");
+    dis.getCell(r, 3).value = valueLabels(d).length;
+    dis.getCell(r, 4).value = DISTRIBUTIONS[d].hint;
+  });
+  const names = `${DISTS}!$A$${D_FIRST}:$A$${dLast}`;
+  /** A column of the table for the distribution chosen in row r (blank means PERT). */
+  const lookup = (r: number, col: number, otherwise: string) => `IFERROR(VLOOKUP(IF(E${r}="","PERT",E${r}),${DISTS}!$A$${D_FIRST}:$C$${dLast},${col},FALSE),${otherwise})`;
 
   // --- Risk Register ---------------------------------------------------------
-  title(reg, "Risk register", "Fill in the yellow cells. Rows without a probability and all three impacts are ignored.");
-  reg.columns = [{ width: 7 }, { width: 36 }, { width: 40 }, { width: 12 }, { width: 15 }, { width: 16 }, { width: 15 }, { width: 12 }, { width: 13 }, { width: 11 }, { width: 16 }, { width: 16 }, { width: 44 }];
+  title(reg, "Risk register", "Fill in the yellow cells. Choose a distribution (blank means PERT) and column F says which values it needs. Rows without a probability and values are ignored.");
+  reg.columns = [7, 36, 38, 12, 22, 26, 15, 17, 15, 11, 13, 11, 16, 16, 46].map((width) => ({ width }));
   reg.getCell("B3").value = "Project name";
   reg.getCell("C3").value = project.name.trim() || null;
   input(reg.getCell("C3"));
@@ -105,88 +168,107 @@ export function writeWorkbook(ExcelJS: ExcelModule, project: Project, results?: 
   reg.getCell("C4").value = typed(project.budget);
   input(reg.getCell("C4"), amountFormat(reg.getCell("C4").value));
   reg.getCell("C4").alignment = { horizontal: "left" };
-  heading(reg, HEAD_ROW, ["ID", "Risk event", "Cause / description", "Probability", "Min impact", "Most likely impact", "Max impact", "Shape", "Allocation", "% retained", "Expected value", "Retained expected value", "Check"]);
+  heading(reg, HEAD_ROW, [
+    "ID", "Risk event", "Cause / description", "Probability", "Distribution", "Values to enter",
+    ...VALUE_HEADINGS, "Allocation", "% retained", "Expected value", "Retained expected value", "Check",
+  ]);
 
   let expectedTotal = 0, retainedTotal = 0;
   for (let i = 0; i < rowCount; i++) {
     const r = FIRST_ROW + i;
     const risk: RiskEvent | undefined = risks[i];
     const state = risk ? riskState(risk) : null;
+    const cells = VALUE_COLS.map((c) => `${colName(c)}${r}`);
+    const valueRange = `${cells[0]}:${cells[cells.length - 1]}`;
     reg.getCell(r, 1).value = riskId(i);
     reg.getCell(r, 1).font = { name: FONT, size: 10, color: { argb: "FF595959" } };
     reg.getCell(r, 2).value = risk?.name.trim() || null;
     reg.getCell(r, 3).value = risk?.notes.trim() || null;
     const chance = risk ? typed(risk.chance, 0.01) : null;
     reg.getCell(r, 4).value = chance;
-    reg.getCell(r, 5).value = risk ? typed(risk.min) : null;
-    reg.getCell(r, 6).value = risk ? typed(risk.likely) : null;
-    reg.getCell(r, 7).value = risk ? typed(risk.max) : null;
-    reg.getCell(r, 8).value = risk ? shapeLabel(risk.shape) : null;
+    reg.getCell(r, 5).value = risk ? DISTRIBUTIONS[risk.dist].label : null;
+    // Which values the chosen distribution needs, once the row is started.
+    reg.getCell(r, 6).value = {
+      formula: `IF(AND(E${r}="",COUNTA(D${r},${valueRange})=0),"",${lookup(r, 2, '"Choose a distribution from the list"')})`,
+      result: risk ? valueLabels(risk.dist).join(", ") : undefined,
+    };
+    reg.getCell(r, 6).font = { name: FONT, size: 10, italic: true, color: { argb: "FF595959" } };
+    // Only the values the distribution uses are written.
+    VALUE_COLS.forEach((c, k) => (reg.getCell(r, c).value = risk && k < valueLabels(risk.dist).length ? typed(risk.values[k]) : null));
     // Who carries the risk; only a shared one has a percentage.
     const share = risk?.allocation === "shared" ? typed(risk.retained, 0.01) : null;
-    reg.getCell(r, 9).value = risk ? allocationLabel(risk.allocation) : null;
-    reg.getCell(r, 10).value = share;
+    reg.getCell(r, 11).value = risk ? allocationLabel(risk.allocation) : null;
+    reg.getCell(r, 12).value = share;
     input(reg.getCell(r, 2));
     input(reg.getCell(r, 3));
     input(reg.getCell(r, 4), percentFormat(chance));
-    for (const c of [5, 6, 7]) input(reg.getCell(r, c), amountFormat(reg.getCell(r, c).value));
-    input(reg.getCell(r, 8));
-    input(reg.getCell(r, 9));
-    input(reg.getCell(r, 10), percentFormat(share));
-    reg.getCell(r, 9).dataValidation = {
-      type: "list", formulae: ['"Retained,Transferred,Shared"'], allowBlank: true, showErrorMessage: true,
-      errorTitle: "Allocation", error: "Choose Retained, Transferred or Shared (blank means Retained).",
-    };
-    reg.getCell(r, 10).dataValidation = {
-      type: "decimal", operator: "between", formulae: [0, 1], allowBlank: true, showErrorMessage: true,
-      errorTitle: "% retained", error: "Enter the share the agency keeps, from 0% to 100%.",
-    };
+    input(reg.getCell(r, 5));
+    for (const c of VALUE_COLS) input(reg.getCell(r, c), amountFormat(reg.getCell(r, c).value));
+    input(reg.getCell(r, 11));
+    input(reg.getCell(r, 12), percentFormat(share));
     reg.getCell(r, 4).dataValidation = {
       type: "decimal", operator: "between", formulae: [0, 1], allowBlank: true, showErrorMessage: true,
       errorTitle: "Probability", error: "Enter a probability from 0% to 100%.",
     };
-    reg.getCell(r, 8).dataValidation = {
-      type: "list", formulae: ['"PERT,Triangular"'], allowBlank: true, showErrorMessage: true,
-      errorTitle: "Shape", error: "Choose PERT or Triangular (blank means PERT).",
+    reg.getCell(r, 5).dataValidation = {
+      type: "list", formulae: [names], allowBlank: true, showErrorMessage: true,
+      errorTitle: "Distribution", error: "Choose a distribution from the list (blank means PERT). The Distributions sheet describes each one.",
     };
-    // Expected value = probability x average impact (the impact itself when min = max).
+    reg.getCell(r, 11).dataValidation = {
+      type: "list", formulae: ['"Retained,Transferred,Shared"'], allowBlank: true, showErrorMessage: true,
+      errorTitle: "Allocation", error: "Choose Retained, Transferred or Shared (blank means Retained).",
+    };
+    reg.getCell(r, 12).dataValidation = {
+      type: "decimal", operator: "between", formulae: [0, 1], allowBlank: true, showErrorMessage: true,
+      errorTitle: "% retained", error: "Enter the share the agency keeps, from 0% to 100%.",
+    };
+    // Expected value = probability x the distribution's average (for PERT and Triangular, the value itself when min = max).
     const mean = state?.kind === "ok" ? state.mean : undefined;
     const kept = state?.kind === "ok" ? state.mean * state.share : undefined;
     if (mean !== undefined) expectedTotal += mean;
     if (kept !== undefined) retainedTotal += kept;
-    reg.getCell(r, 11).value = {
-      formula: `IF(COUNT(D${r}:G${r})<4,"",D${r}*IF(E${r}=G${r},F${r},IF(H${r}="Triangular",(E${r}+F${r}+G${r})/3,(E${r}+4*F${r}+G${r})/6)))`,
+    const needed = lookup(r, 3, "3");
+    const averages = IMPACT_DISTS.map((d) => EXCEL_MEAN[d](cells)).join(",");
+    reg.getCell(r, 13).value = {
+      formula:
+        `IF(OR(COUNT(D${r})=0,COUNT(${valueRange})<${needed}),"",` +
+        `IFERROR(D${r}*CHOOSE(IFERROR(MATCH(IF(E${r}="","PERT",E${r}),${names},0),1),${averages}),""))`,
       result: mean,
     };
     // The part the agency keeps: all of it unless the risk is transferred (none) or shared (its percentage).
-    reg.getCell(r, 12).value = {
-      formula: `IF(K${r}="","",K${r}*IF(I${r}="Transferred",0,IF(OR(I${r}="Shared",AND(I${r}="",J${r}<>"")),J${r},1)))`,
+    reg.getCell(r, 14).value = {
+      formula: `IF(M${r}="","",M${r}*IF(K${r}="Transferred",0,IF(OR(K${r}="Shared",AND(K${r}="",L${r}<>"")),L${r},1)))`,
       result: kept,
     };
-    reg.getCell(r, 13).value = {
+    const threePoint = `OR(E${r}="",E${r}="PERT",E${r}="Triangular")`;
+    reg.getCell(r, 15).value = {
       formula:
-        `IF(COUNTA(D${r}:G${r})=0,"",IF(COUNT(D${r}:G${r})<4,"Check: enter probability, min, most likely and max",` +
-        `IF(OR(D${r}<0,D${r}>1),"Check: probability must be 0% to 100%",IF(NOT(AND(E${r}>=0,E${r}<=F${r},F${r}<=G${r})),"Check: 0 <= min <= most likely <= max",` +
-        `IF(AND(I${r}="Shared",COUNT(J${r})=0),"Check: enter the % retained",IF(AND(COUNT(J${r})=1,OR(J${r}<0,J${r}>1)),"Check: % retained must be 0% to 100%","OK"))))))`,
+        `IF(COUNTA(D${r},${valueRange})=0,"",IF(COUNT(D${r})=0,"Check: enter the probability",` +
+        `IF(OR(D${r}<0,D${r}>1),"Check: probability must be 0% to 100%",` +
+        `IF(COUNT(${valueRange})<${needed},"Check: enter "&LOWER(${lookup(r, 2, '"the values"')}),` +
+        `IF(AND(${threePoint},NOT(AND(${cells[0]}>=0,${cells[0]}<=${cells[1]},${cells[1]}<=${cells[2]}))),"Check: 0 <= min <= most likely <= max",` +
+        `IF(M${r}="","Check: these values don't suit the distribution",` +
+        `IF(AND(K${r}="Shared",COUNT(L${r})=0),"Check: enter the % retained",` +
+        `IF(AND(COUNT(L${r})=1,OR(L${r}<0,L${r}>1)),"Check: % retained must be 0% to 100%","OK"))))))))`,
       result: state?.kind === "ok" || state?.kind === "off" ? "OK" : undefined,
     };
-    for (const c of [11, 12]) reg.getCell(r, c).numFmt = "#,##0";
-    for (const c of [11, 12, 13]) reg.getCell(r, c).font = { name: FONT, size: 10 };
+    for (const c of [13, 14]) reg.getCell(r, c).numFmt = "#,##0";
+    for (const c of [13, 14, 15]) reg.getCell(r, c).font = { name: FONT, size: 10 };
   }
   reg.getCell(last + 1, 2).value = "Total";
-  reg.getCell(last + 1, 11).value = { formula: `SUM(K${FIRST_ROW}:K${last})`, result: expectedTotal };
-  reg.getCell(last + 1, 12).value = { formula: `SUM(L${FIRST_ROW}:L${last})`, result: retainedTotal };
+  reg.getCell(last + 1, 13).value = { formula: `SUM(M${FIRST_ROW}:M${last})`, result: expectedTotal };
+  reg.getCell(last + 1, 14).value = { formula: `SUM(N${FIRST_ROW}:N${last})`, result: retainedTotal };
   // What isn't retained is carried by the private partner.
   reg.getCell(last + 2, 2).value = "Transferred expected value";
-  reg.getCell(last + 2, 11).value = { formula: `K${last + 1}-L${last + 1}`, result: expectedTotal - retainedTotal };
-  for (const c of [11, 12]) reg.getCell(last + 1, c).numFmt = "#,##0";
-  reg.getCell(last + 2, 11).numFmt = "#,##0";
-  for (const c of [2, 11, 12]) {
+  reg.getCell(last + 2, 13).value = { formula: `M${last + 1}-N${last + 1}`, result: expectedTotal - retainedTotal };
+  for (const c of [13, 14]) reg.getCell(last + 1, c).numFmt = "#,##0";
+  reg.getCell(last + 2, 13).numFmt = "#,##0";
+  for (const c of [2, 13, 14]) {
     reg.getCell(last + 1, c).font = { name: FONT, size: 10, bold: true };
     reg.getCell(last + 1, c).border = { top: { style: "thin", color: { argb: "FF000000" } }, bottom: { style: "double", color: { argb: "FF000000" } } };
   }
   reg.addConditionalFormatting({
-    ref: `M${FIRST_ROW}:M${last}`,
+    ref: `O${FIRST_ROW}:O${last}`,
     rules: [{ type: "containsText", operator: "containsText", text: "Check", priority: 1, style: { font: { color: { argb: "FFC00000" }, bold: true } } }],
   });
 
@@ -258,15 +340,17 @@ export function writeWorkbook(ExcelJS: ExcelModule, project: Project, results?: 
     ["This workbook holds a risk register for the QRA web app. Fill it in here or in the web app; Open and Save in the web app read and write this same layout.", "p"],
     ["", "p"],
     ["How to use it", "h"],
-    ["1. Risk Register sheet: one row per risk event. Enter its probability (e.g. 30%) and the minimum, most likely and maximum cost if it happens.", "p"],
-    ["2. Allocation: who carries the risk. Retained stays with the agency, Transferred is passed to the private partner, and Shared is split: enter the % the agency retains. Blank means Retained.", "p"],
-    ["3. Check column M: any row marked 'Check' is incomplete or out of order. A row with nothing in the yellow number cells is ignored.", "p"],
-    ["4. Correlations sheet (optional): for risks that tend to happen together, enter a correlation from -1 to 1 where their row and column cross. Use the yellow cells above the diagonal only; the grey half copies them.", "p"],
-    ["5. Save the workbook, open the QRA web app, click Open and choose this file. Then run the simulation there.", "p"],
+    ["1. Risk Register sheet: one row per risk event. Enter its probability (e.g. 30%) and the minimum, most likely and maximum cost if it happens (Value 1, 2 and 3).", "p"],
+    ["2. Distribution: leave it blank for PERT, or choose another from the list. Column F then says which values that distribution needs, in order. The Distributions sheet describes each one.", "p"],
+    ["3. Allocation: who carries the risk. Retained stays with the agency, Transferred is passed to the private partner, and Shared is split: enter the % the agency retains. Blank means Retained.", "p"],
+    ["4. Check column O: any row marked 'Check' is incomplete or out of order. A row with nothing in the yellow number cells is ignored.", "p"],
+    ["5. Correlations sheet (optional): for risks that tend to happen together, enter a correlation from -1 to 1 where their row and column cross. Use the yellow cells above the diagonal only; the grey half copies them.", "p"],
+    ["6. Save the workbook, open the QRA web app, click Open and choose this file. Then run the simulation there.", "p"],
     ["", "p"],
     ["Notes", "h"],
-    ["• Shape: PERT favours the most likely value; Triangular puts more weight on the extremes. Blank means PERT.", "p"],
-    ["• The same value for min, most likely and max is a fixed impact. A probability of 0% leaves the risk out.", "p"],
+    ["• PERT favours the most likely value; Triangular puts more weight on the extremes. Both take a minimum, most likely and maximum.", "p"],
+    ["• With PERT or Triangular, the same value for min, most likely and max is a fixed impact. A probability of 0% leaves the risk out.", "p"],
+    ["• The web app checks each distribution's own rules (for example, a standard deviation above 0) when the file is opened.", "p"],
     ["• Correlations: blank or 0 means independent, 1 means the risks always happen together. Without any, P80 and P90 are often too low.", "p"],
     ["• Need more rows? Save from the web app: the file always has spare rows on both sheets. Don't insert rows here, or the two sheets stop lining up.", "p"],
     ["• Yellow cells with blue text are for you to fill in. Everything else is a formula or a label.", "p"],
@@ -312,16 +396,20 @@ function plain(value: unknown): string | number | null {
 const asText = (x: string | number | null) => (x === null ? "" : String(x).trim());
 const asNumber = (x: string | number | null) => (typeof x === "number" && Number.isFinite(x) ? String(Number(x.toPrecision(12))) : asText(x));
 const ID = /^R\d+$/i;
+/** Distributions by the name a file may give them: the label on the Distributions sheet, or the short id. */
+const DIST_BY_NAME = new Map<string, DistId>(IMPACT_DISTS.flatMap((d): [string, DistId][] => [[DISTRIBUTIONS[d].label.toLowerCase(), d], [d.toLowerCase(), d]]));
 
-type Key = "id" | "chance" | "min" | "likely" | "max" | "shape" | "allocation" | "retained" | "name" | "notes";
+/** min, likely and max are the first three values (their columns are also headed Value 1, 2 and 3); v4 is the fourth. */
+type Key = "id" | "chance" | "min" | "likely" | "max" | "v4" | "dist" | "allocation" | "retained" | "name" | "notes";
 // The number columns are matched before the name, so "Min impact" isn't taken as a name or a description.
 const COLUMNS: [Key, RegExp][] = [
   ["id", /^(id|ref|no\.?|#)$/i],
   ["chance", /prob|chance|likelihood/i],
-  ["min", /^(min|low)/i],
-  ["likely", /most likely|^likely|^ml\b|^mode/i],
-  ["max", /^(max|high)/i],
-  ["shape", /^(shape|distribution)/i],
+  ["min", /^(min|low|value 1)/i],
+  ["likely", /most likely|^likely|^ml\b|^mode|^value 2/i],
+  ["max", /^(max|high|value 3)/i],
+  ["v4", /^value 4/i],
+  ["dist", /^(shape|distribution)/i],
   ["allocation", /^(allocation|allocated|held by)/i],
   ["retained", /^(% ?retained|retained ?%|retained \(%\)|share retained)/i],
   ["name", /risk|event|item|name|title/i],
@@ -371,6 +459,7 @@ export function readWorkbook(wb: Workbook): Opened {
   /** The ID each risk has in the file (R01, ...), to match the correlation matrix. */
   const byFileId = new Map<string, string>();
   const sources: string[] = [];
+  let unknownDists = 0;
 
   for (const ws of wb.worksheets) {
     const table = findRegister(ws);
@@ -390,12 +479,16 @@ export function readWorkbook(wb: Workbook): Opened {
     let found = 0;
     for (let r = headerRow + 1; r <= ws.rowCount; r++) {
       const name = asText(cell(r, "name"));
-      const numbers = [cell(r, "min"), cell(r, "likely"), cell(r, "max")];
+      const numbers = [cell(r, "min"), cell(r, "likely"), cell(r, "max"), cell(r, "v4")];
       const p = cell(r, "chance");
       if (/^(sub)?total\b/i.test(name)) continue;
       // A row with no numbers is a spare row, or a note under the table.
       if ([p, ...numbers].every((x) => typeof x !== "number")) continue;
-      const [min, likely, max] = numbers.map((x) => tidyAmount(asNumber(x)));
+      // The distribution by its name in the file (blank means PERT). A name that isn't in the list is read as PERT and counted.
+      const distName = asText(cell(r, "dist")).toLowerCase();
+      const dist: DistId = DIST_BY_NAME.get(distName) ?? "PERT";
+      if (distName && !DIST_BY_NAME.has(distName)) unknownDists++;
+      const values = padValues(numbers.map((x) => tidyAmount(asNumber(x))));
       // Excel stores 30% as 0.3; a number above 1 is already a percentage.
       const chance = typeof p === "number" ? String(Number((p <= 1 ? p * 100 : p).toPrecision(12))) : asText(p).replace(/%$/, "");
       // Allocation: the label when there is one; otherwise read off the percentage (a file without either is all retained).
@@ -406,8 +499,7 @@ export function readWorkbook(wb: Workbook): Opened {
         /^trans/i.test(label) ? "transferred" : /^shar/i.test(label) ? "shared" : /^ret/i.test(label) ? "retained"
         : keptPercent === null || Number.isNaN(keptPercent) || keptPercent === 100 ? "retained" : keptPercent === 0 ? "transferred" : "shared";
       const retained = allocation === "shared" && keptPercent !== null ? (Number.isNaN(keptPercent) ? asText(kept) : String(keptPercent)) : "";
-      const shape = /^tri/i.test(asText(cell(r, "shape"))) ? "TRIANGULAR" : "PERT";
-      const risk: RiskEvent = { ...blankRisk(), name, notes: asText(cell(r, "notes")), chance, min, likely, max, shape, allocation, retained };
+      const risk: RiskEvent = { ...blankRisk(), name, notes: asText(cell(r, "notes")), chance, dist, values, allocation, retained };
       out.risks.push(risk);
       const fileId = asText(cell(r, "id")).toUpperCase() || `R${String(r - headerRow).padStart(2, "0")}`;
       if (!byFileId.has(fileId)) byFileId.set(fileId, risk.id);
@@ -457,6 +549,7 @@ export function readWorkbook(wb: Workbook): Opened {
     break;
   }
   if (pairs) sources.push(`${pairs} correlation${pairs === 1 ? "" : "s"}`);
+  if (unknownDists) sources.push(`${unknownDists} row${unknownDists === 1 ? "" : "s"} with a distribution name that isn't in the list, read as PERT`);
   out.summary = sources.join(", ");
   return out;
 }

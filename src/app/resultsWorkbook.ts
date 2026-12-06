@@ -17,7 +17,8 @@ import { probBelow } from "../charts/charts";
 import type { OutputResult, RunResult } from "../shared/risk";
 import { FONT, NAVY, XLSX, finishSheets, heading, loadExcel, title, type ExcelModule } from "./excelFile";
 import { PERCENTILES, percentile } from "./files";
-import { ALLOCATIONS, parseAmount, riskState, type Project } from "./model";
+import { DISTRIBUTIONS } from "../shared/distributions";
+import { ALLOCATIONS, parseAmount, riskState, valueLabels, type Project } from "./model";
 
 const SUMMARY = "Summary";
 const DATA = "Chart data";
@@ -160,13 +161,14 @@ export function buildResultsWorkbook(ExcelJS: ExcelModule, project: Project, res
 
   // --- Risks ---------------------------------------------------------------------
   const rk = wb.addWorksheet("Risks", { views: [{ state: "frozen", ySplit: 4, xSplit: 1 }] });
-  rk.columns = [{ width: 38 }, { width: 13 }, { width: 11 }, { width: 12 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 15 }, { width: 15 }, { width: 14 }, { width: 14 }, { width: 13 }, { width: 14 }, { width: 13 }];
+  rk.columns = [38, 13, 11, 12, 20, 46, 15, 15, 14, 14, 13, 14, 13].map((width) => ({ width }));
   title(rk, "Risks", `As entered, and what each took in the run. The last two columns show how much each drives the ${total.name.toLowerCase()}.`);
   heading(rk, 4, [
-    "Risk event", "Allocation", "% retained", "Probability", "Min impact", "Most likely impact", "Max impact", "Expected value",
+    "Risk event", "Allocation", "% retained", "Probability", "Distribution", "Impact if it happens", "Expected value",
     "Simulated mean", "Simulated P10", "Simulated P90", "Happened in", "Rank correlation", "Share of variance",
   ]);
-  for (let c = 2; c <= 14; c++) rk.getCell(4, c).alignment = { horizontal: c === 2 ? "left" : "right", vertical: "middle", wrapText: true };
+  for (let c = 2; c <= 13; c++) rk.getCell(4, c).alignment = { horizontal: [2, 5, 6].includes(c) ? "left" : "right", vertical: "middle", wrapText: true };
+  const amount = (x: number) => (Number.isInteger(x) ? x.toLocaleString("en-US") : x.toLocaleString("en-US", { maximumFractionDigits: 4 }));
   // The run's inputs are the simulated risks in register order; the register's own columns are added when the two line up.
   const simulated = project.risks.map((risk, i) => ({ risk, name: risk.name.trim() || `Risk ${i + 1}`, state: riskState(risk) })).filter((x) => x.state.kind === "ok");
   const lined = simulated.length === result.inputs.length && simulated.every((x, i) => x.name === result.inputs[i].name);
@@ -179,21 +181,21 @@ export function buildResultsWorkbook(ExcelJS: ExcelModule, project: Project, res
     if (entered && st2) {
       rk.getCell(r, 2).value = ALLOCATIONS.find(([id]) => id === entered.risk.allocation)![1];
       pct(rk, r, 3, st2.share);
-      pct(rk, r, 4, st2.params[0]);
-      rk.getCell(r, 4).numFmt = Number.isInteger(Number((st2.params[0] * 100).toPrecision(12))) ? "0%" : "0.0#%";
-      money(rk, r, 5, st2.params[1]);
-      money(rk, r, 6, st2.params[2]);
-      money(rk, r, 7, st2.params[3]);
-      money(rk, r, 8, st2.mean);
+      pct(rk, r, 4, st2.chance);
+      rk.getCell(r, 4).numFmt = Number.isInteger(Number((st2.chance * 100).toPrecision(12))) ? "0%" : "0.0#%";
+      rk.getCell(r, 5).value = DISTRIBUTIONS[entered.risk.dist].label;
+      // The distribution's values with their names, e.g. "Min 50,000, Most likely 90,000, Max 180,000".
+      rk.getCell(r, 6).value = valueLabels(entered.risk.dist).map((label, k) => `${label} ${amount(st2.params[k])}`).join(", ");
+      money(rk, r, 7, st2.mean);
     }
-    money(rk, r, 9, inp.sampled?.mean);
-    money(rk, r, 10, inp.sampled?.p10);
-    money(rk, r, 11, inp.sampled?.p90);
-    pct(rk, r, 12, inp.sampled?.occurred);
-    rk.getCell(r, 13).value = drive?.correlation ?? null;
-    rk.getCell(r, 13).numFmt = "0.00";
-    pct(rk, r, 14, drive?.share);
-    rule(rk, r, 14);
+    money(rk, r, 8, inp.sampled?.mean);
+    money(rk, r, 9, inp.sampled?.p10);
+    money(rk, r, 10, inp.sampled?.p90);
+    pct(rk, r, 11, inp.sampled?.occurred);
+    rk.getCell(r, 12).value = drive?.correlation ?? null;
+    rk.getCell(r, 12).numFmt = "0.00";
+    pct(rk, r, 13, drive?.share);
+    rule(rk, r, 13);
   });
 
   // --- Chart data ------------------------------------------------------------------
